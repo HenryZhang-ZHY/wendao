@@ -8,10 +8,10 @@
 
 ## 下载
 
-预编译版本只发布 **Windows x64**，见 [Releases](https://github.com/HenryZhang-ZHY/wendao/releases/latest)：
+预编译版本只发布 **Windows x64**，见 [Releases](https://github.com/HenryZhang-ZHY/wendao/releases/latest)。最新已发布版本是 **v1.1.0**；main 分支上的 v1.2.0 逐段实时预览源码已经就绪，但 Windows 发行包尚未发布。
 
-- `Wendao-win64-v1.2.0.zip`：完整便携包，约 2 GB，内含模型、运行时与 FFmpeg
-- `Wendao-win64-v1.2.0.zip.sha256`：压缩包的 SHA-256 校验值
+- `Wendao-win64-v1.1.0.zip`：最新已发布完整便携包，约 2 GB，内含模型、运行时与 FFmpeg
+- `Wendao-win64-v1.1.0.zip.sha256`：压缩包的 SHA-256 校验值
 
 整个目录就是程序，**不要只把 exe 单独拷走**。解压后双击 `Wendao.exe`，不需要安装 Python、Node、LM Studio。不用 DeepSeek 也完全可以转写，不需要配置任何 API Key。
 
