@@ -1,0 +1,33 @@
+{
+  "name": "Wendao",
+  "id": "com.henryzhang.wendao",
+  "version": "1.0.5",
+  "build": 6,
+  "nsh": ">=0.10.0, <0.11",
+  "appearance": "dark",
+  "icon": "assets/icon.png",
+  "singleInstance": true,
+  "application": { "quitMode": "lastWindowClosed" },
+  "fileTypes": [
+    {
+      "name": "音频",
+      "extensions": ["m4a", "mp3", "wav", "flac", "ogg", "oga", "opus", "aac", "wma", "amr", "aiff", "aif", "m4b"]
+    },
+    {
+      "name": "视频",
+      "extensions": ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "3gp"]
+    }
+  ],
+  "capabilities": {
+    "process": { "execute": ["powershell.exe"] },
+    "fs": { "read": ["/"], "write": ["${pluginDir}"] },
+    "clipboard": true,
+    "application": true,
+    "windows": true
+  },
+  "window": {
+    "title": "闻道 · 本地语音转文字",
+    "defaultSize": { "width": 1040, "height": 800 },
+    "minSize": { "width": 760, "height": 620 }
+  }
+}

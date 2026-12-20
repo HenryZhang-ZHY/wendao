@@ -1,0 +1,139 @@
+# 闻道 · Wendao
+
+> 把录音和小宇宙播客，变成文字。
+
+闻道（Wendao）是一款本地优先的 **Windows 语音转文字桌面应用**。把音频或视频拖进窗口，或者粘贴一个小宇宙单集链接，它会在本机用 Qwen3-ASR 完成转写，自动保存 Markdown，并把节目简介和转写全文留在可回看的本地历史中。
+
+![闻道首页](docs/screenshots/idle.png)
+
+## 下载
+
+预编译版本只发布 **Windows x64**，见 [Releases](https://github.com/HenryZhang-ZHY/wendao/releases/latest)：
+
+- `Wendao-win64-v1.0.5.zip`：完整便携包，约 2 GB，内含模型、运行时与 FFmpeg
+- `Wendao-win64-v1.0.5.zip.sha256`：压缩包的 SHA-256 校验值
+
+整个目录就是程序，**不要只把 exe 单独拷走**。解压后双击 `Wendao.exe`，不需要安装 Python、Node、LM Studio，也不需要配置 API Key。
+
+> 当前构建未做代码签名，首次启动时 Windows SmartScreen 可能显示未知发布者提示。可以核对上面的 SHA-256 后运行。
+
+## 功能
+
+- **本地文件转写**：拖入音频或视频，或从资源管理器的“打开方式”选择闻道；也支持把文件路径作为启动参数。
+- **小宇宙单集链接**：粘贴单集 URL（整段分享文案也可以），从页面返回的 `schema:podcast-show` JSON-LD 中读取标题、节目简介和 `associatedMedia.contentUrl`，直接下载音频并转写。
+- **节目资料**：结果页同时显示播客名、发布日期、节目简介和音频直链，方便核对来源。
+- **长录音分段**：在较安静的停顿处切分，约 1–2 分钟一段；显示完成段数、预计剩余时间，可随时取消。
+- **Markdown 与非覆盖保存**：本地文件优先保存到源文件同目录；重名自动使用 ` (2)`、` (3)`。源目录不可写或任务来自链接时，保存到应用自己的 `resources\engine\outputs\`，界面始终显示实际路径。
+- **本地转写历史**：每次成功转写自动存一条独立 JSON 记录，包含完整正文、时长、字数和节目资料。关闭再打开应用仍可回看、复制全文或打开所在文件夹。
+- **本机推理**：支持 CUDA、Vulkan 和 CPU 回退，不依赖在线转写 API。
+
+![小宇宙链接转写结果：节目简介、音频直链和转写全文](docs/screenshots/podcast-success.png)
+
+![本地转写历史](docs/screenshots/history.png)
+
+## 使用
+
+### 转写本地文件
+
+1. 把 `.m4a`、`.mp3`、`.wav`、`.flac`、`.mp4`、`.mov`、`.mkv` 等文件拖到窗口任意位置。
+2. 等待进度走完。视频只取第一条音轨，画面会被忽略。
+3. 在结果页阅读、拖选或复制全文。Markdown 文件命名为 `原文件名_转写.md`；已有同名稿时绝不覆盖。
+
+支持的扩展名：`m4a mp3 wav flac ogg oga opus aac wma amr aiff aif m4b mp4 m4v mov mkv webm avi wmv flv mpg mpeg ts mts m2ts 3gp`。只要内置 FFmpeg 能解出音轨即可转写。
+
+### 转写小宇宙单集
+
+1. 把 `https://www.xiaoyuzhoufm.com/episode/…` 粘贴到首页顶部输入框，按 Enter 或点“转写链接”。
+2. 应用先读取节目标题、简介、发布日期和音频直链，再下载音频到临时目录并转写。
+3. 完成后在左侧查看节目简介与音频直链，右侧查看全文。链接任务的 Markdown 保存为 `resources\engine\outputs\<节目标题>_转写.md`。
+
+目前只接受小宇宙**单集页面**，不包括播客主页、节目列表、RSS 或其他播客平台。节目简介目前用于展示与存档，不会自动作为模型提示词。
+
+### 历史记录
+
+右上角的“历史记录”会列出本机所有成功的转写，按时间倒序排列。点选任意记录即可查看节目简介、音频直链和转写全文，也可以复制或打开输出文件所在文件夹。
+
+历史记录保存在应用目录的 `resources\engine\history\`，每条记录都包含正文，因此原 Markdown 被移动后仍可阅读。升级或移动应用时请保留这个目录。历史不会上传或云同步。
+
+### 输出与隐私
+
+- **转写稿正文**是纯文本 Markdown，只有文字和段落，不包含标题、时间戳、日志或调试信息。
+- **本地文件任务不联网**。只有小宇宙链接任务会由 worker 直接 GET 节目 HTML（`www.xiaoyuzhoufm.com`）和其 CDN 音频（`*.xyzcdn.net`）；不会上传音频或转写稿。
+- 应用没有遥测。模型下载仅在从源码准备运行时时手动发生；发行包已内置所需模型和运行时。
+- 取消或失败不会留下转写稿。取消时被强制结束的进程可能留下临时音频目录，下一次转写启动时会自动清理。
+
+## 环境与已知限制
+
+- 预编译发行版仅支持 **Windows x64**，未构建 ARM64、macOS 或 Linux 版本。
+- 默认按 **CUDA → Vulkan → CPU** 选择推理后端。若机器上已有可用的 CUDA 运行库（例如 LM Studio 提供的 runtime）会优先使用；否则使用内置 Vulkan 后端，再回退 CPU。运行库不会被复制进发行包。
+  - CUDA 通常最快；CPU 回退可能很慢；实际速度取决于显卡、驱动与音频长度。
+- Qwen3-ASR 自动给出标点和数字，但同音字、专名、口音和背景音乐仍可能造成误识别；正式引用前请核对原音频。
+- 不做翻译、说话人分离、逐字时间戳或自动校对，也不会调用云端模型“润色”文本。
+- 小宇宙页面的结构由第三方决定；页面改版或网络受限时会显示中文错误并停止，不会使用旧稿硬凑结果。
+
+## 从源码构建
+
+需要：Windows x64、[NSH](https://github.com/longbridge/nsh) `0.10.x`、Python 3.12、Git 和 PowerShell 5.1+。需要网络一次，以下载模型与第三方运行时。
+
+```powershell
+git clone https://github.com/HenryZhang-ZHY/wendao.git
+cd wendao
+
+# 1. 下载模型、CPython embeddable、FFmpeg、transcribe.cpp 与 NumPy 到被忽略的 resources\
+powershell -ExecutionPolicy Bypass -File scripts\prepare_runtime.ps1
+
+# 2. 类型检查、自动化测试、NSH 打包、拷齐资源并生成 ZIP 与 SHA-256
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+```
+
+如果 `python` 不在 PATH 中，可以传 `-Python C:\Path\python.exe` 给 `scripts\package.ps1`。发行物输出到 `dist\Wendao-win64-v<version>\` 和同名 `.zip`。
+
+打包默认不会把本机的 `resources\engine\outputs\` 或 `history\` 放入发行物，避免把个人转写稿带进公开下载包。仅在进行个人原地升级时，才显式传 `-IncludeLocalHistory` 让脚本把旧版目录中的输出和历史复制到新版目录。
+
+Git 仓库只保存源代码、测试、文档和许可；约 2 GB 的二进制运行时不入库。`scripts\prepare_runtime.ps1` 会从各上游项目下载：
+
+- transcribe.cpp 0.6.0 的 Python binding 与 Windows 原生后端
+- CPython 3.12.10 embeddable、NumPy 2.3.5、FFmpeg
+- `handy-computer/Qwen3-ASR-1.7B-gguf` 的 Q6_K 转换（若本机 LM Studio 已有同文件则复用）
+
+### 源码结构
+
+```text
+App.tsx                 入口：注册桌面生命周期，挂载窗口与 AppView
+src/AppView.tsx         NSH 原生 UI：拖放、链接输入、进度、简介、历史、错误状态
+src/runner.ts           启动随包 PowerShell 桥并解析 worker 的 JSON 行协议
+src/service.ts          界面与 worker 的类型契约
+src/core.ts             URI 校验、输出命名、格式化
+src/podcast.ts          小宇宙单集链接规范化
+src/history.ts          历史记录校验、排序、读取与旧版输出迁移
+src/intake.ts           “打开方式”和启动参数接收队列
+src/lifecycle.ts        单实例窗口生命周期
+resources/engine/       worker.py 与 run_worker.ps1（受版本控制）
+tests/test_worker.py    worker 的分段、保存、后端、链接解析、下载和历史测试
+tests/fixtures/         来自真实小宇宙页面的 JSON-LD HTML 测试夹具
+scripts/                准备运行时、打包、图标生成
+docs/screenshots/       界面截图
+```
+
+### 测试
+
+```powershell
+nsh check
+nsh test                                      # 23 项 NSH 界面/工具测试
+python -m unittest discover -s tests -v       # 19 项 worker 测试
+```
+
+自动化测试覆盖：链接规范化和真实 JSON-LD 解析、失败页面与缺失字段、HTTP 分块下载、历史持久化与非覆盖、Windows 输出路径、权限错误不重试、源目录不可写时转存、链接输入和节目简介展示、历史列表与复制、窗口生命周期等。
+
+此外曾用真实 Windows 渲染后端完成端到端验证：20 秒 M4A 经应用自己的 worker 转写并保存；用户给出的小宇宙 96 分钟单集成功解析出 852 字简介和 89.3 MB 音频，完整下载并以 CUDA 转写 **59/59 段、35,874 字，用时约 216 秒**；新进程可重新读取本地历史，并可打开真实输出文件夹。
+
+## 技术栈与许可
+
+- 界面：[NSH (Native Shell)](https://github.com/longbridge/nsh) 0.10.x，Win32 / Direct2D 原生窗口
+- 推理：[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) 0.6.0 + [Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) Q6_K GGUF
+- 音频解码：FFmpeg（作为独立进程调用）
+- 本项目自身源代码采用 [MIT License](LICENSE)，Copyright (c) 2026 Henry Zhang。
+
+发行 ZIP 还包含采用各自许可证的第三方组件（Qwen3-ASR 模型、transcribe.cpp、CPython、NumPy、FFmpeg、NSH 等）。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与发行包内的 `licenses\`。其中 FFmpeg 可执行文件以 GPLv3 分发，本项目仅以独立进程调用它。
+
+感谢 Qwen 团队、transcribe.cpp 作者以及 NSH 项目提供的基础工作。

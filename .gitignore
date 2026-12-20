@@ -1,0 +1,11 @@
+.nsh/
+target/
+.cache/
+resources/*
+!resources/engine/
+resources/engine/*
+!resources/engine/worker.py
+!resources/engine/run_worker.ps1
+dist/
+__pycache__/
+*.pyc
