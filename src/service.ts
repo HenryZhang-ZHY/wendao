@@ -51,6 +51,14 @@ export interface EnrichmentEvent extends EnrichmentInfo {
   type: "enrichment";
 }
 
+export interface PartialEvent {
+  type: "partial";
+  stage: "transcribe";
+  text: string;
+  completed: number;
+  total: number;
+}
+
 export interface ResultEvent {
   type: "result";
   output: string;
@@ -79,6 +87,7 @@ export type TranscriptionEvent =
   | MetadataEvent
   | DownloadEvent
   | EnrichmentEvent
+  | PartialEvent
   | ResultEvent
   | ErrorEvent;
 

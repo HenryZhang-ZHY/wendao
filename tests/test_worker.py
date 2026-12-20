@@ -5,6 +5,7 @@ import json
 import threading
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -114,6 +115,67 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "OUTPUT_EXISTS")
             self.assertEqual(existing.read_text(encoding="utf-8"), "旧稿")
             self.assertFalse(fallback.exists())
+
+
+class StreamingTests(unittest.TestCase):
+    def test_each_finished_paragraph_is_emitted_before_its_progress(self):
+        outputs = ["第一段。", "   ", "第二段！", "第三段。"]
+
+        class Session:
+            def __init__(self):
+                self.calls = []
+
+            def run(self, pcm, **kwargs):
+                self.calls.append(kwargs)
+                return SimpleNamespace(text=outputs[len(self.calls) - 1], language="zh")
+
+        session = Session()
+        events = []
+        texts, languages = worker.transcribe_ranges(
+            session,
+            np.zeros(64000, dtype=np.int16),
+            [(0, 16000), (16000, 32000), (32000, 48000), (48000, 64000)],
+            on_event=lambda kind, **fields: events.append({"kind": kind, **fields}),
+        )
+        self.assertEqual(texts, ["第一段。", "第二段！", "第三段。"])
+        self.assertEqual(languages, ["zh", "zh", "zh", "zh"])
+        partials = [event for event in events if event["kind"] == "partial"]
+        self.assertEqual([event["text"] for event in partials], texts)
+        self.assertEqual([event["completed"] for event in partials], [1, 3, 4])
+        self.assertEqual(len([event for event in events if event["kind"] == "progress"]), 4)
+        for paragraph in partials:
+            partial_at = next(i for i, event in enumerate(events) if event is paragraph)
+            progress_at = next(
+                i
+                for i, event in enumerate(events)
+                if event["kind"] == "progress" and event["completed"] == paragraph["completed"]
+            )
+            self.assertLess(partial_at, progress_at)
+        self.assertTrue(all(call == {} for call in session.calls))
+
+    def test_applied_hints_are_passed_to_every_chunk(self):
+        calls = []
+
+        class Session:
+            def run(self, pcm, **kwargs):
+                calls.append(kwargs)
+                return SimpleNamespace(text="一段。", language="zh")
+
+        hints = {"status": "applied", "vocabulary": ["拼多多", "黄峥"], "prompt": "商业管理背景。"}
+        worker.transcribe_ranges(
+            Session(),
+            np.zeros(32000, dtype=np.int16),
+            [(0, 16000), (16000, 32000)],
+            enrichment=hints,
+            on_event=lambda kind, **fields: None,
+        )
+        self.assertEqual(
+            calls,
+            [
+                {"vocabulary": ["拼多多", "黄峥"], "prompt": "商业管理背景。"},
+                {"vocabulary": ["拼多多", "黄峥"], "prompt": "商业管理背景。"},
+            ],
+        )
 
 
 class BackendSelectionTests(unittest.TestCase):

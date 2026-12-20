@@ -1,4 +1,4 @@
-import { Clipboard, effect, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, effect, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { openPath } from "nsh/desktop";
 import fs from "fs/promises";
 import { dirname } from "path";
@@ -251,6 +251,10 @@ function WorkingView(props: {
   etaSec: number;
   busyNotice: string;
   enrichment: EnrichmentInfo | null;
+  liveText: string;
+  autoFollow: boolean;
+  onToggleFollow: () => void;
+  onStreamRef: (node: ScrollRef | null) => void;
   onCancel: () => void;
 }) {
   const percent = () => Math.max(0, Math.min(100, Math.round(props.progress)));
@@ -262,7 +266,7 @@ function WorkingView(props: {
     return parts;
   };
   return (
-    <View style={{ flex: 1, gap: 16, paddingTop: 4 }}>
+    <View style={{ flex: 1, gap: 14, paddingTop: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12 }}>
           <View
@@ -299,47 +303,96 @@ function WorkingView(props: {
         </Alert>
       ) : null}
 
-      <Card style={{ flex: 1, minHeight: 330 }}>
-        <View style={{ flex: 1, justifyContent: "center", gap: 22, paddingHorizontal: 14, paddingVertical: 16 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <Spinner size="md" tint={colors.primary} />
-            <Text style={{ fontFamily: FONT, fontSize: 19, lineHeight: 27, fontWeight: "600", color: colors.foreground }}>
-              {props.stageLabel}
-            </Text>
-          </View>
-          <Text style={{ fontFamily: FONT, fontSize: 50, lineHeight: 56, fontWeight: "600", color: colors.foreground }}>
-            {`${percent()}%`}
-          </Text>
-          <Progress value={props.progress} height={8} accessibilityLabel="转写进度">
-            <ProgressLabel>{props.stageLabel}</ProgressLabel>
-            <ProgressValue />
-          </Progress>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {meta().map((text) => (
-              <Badge tone="neutral" variant="outline">
-                {text}
-              </Badge>
-            ))}
-          </View>
-          {props.enrichment?.status === "applied" ? (
-            <View style={{ gap: 6 }}>
-              <Badge tone="success" style={{ alignSelf: "flex-start" }}>
-                {`DeepSeek 已生成 ${props.enrichment.vocabulary?.length || 0} 个术语`}
-              </Badge>
-              {props.enrichment.prompt ? (
-                <Text style={{ fontFamily: FONT, fontSize: 13.5, lineHeight: 22, color: colors.foreground }}>
-                  {props.enrichment.prompt}
-                </Text>
-              ) : null}
+      <View style={{ flex: 1, minHeight: 320, flexDirection: "row", gap: 12 }}>
+        <Card style={{ width: 236, flexShrink: 0, overflow: "hidden" }}>
+          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 18, gap: 15 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Spinner size="sm" tint={colors.primary} />
+              <Text style={{ flex: 1, fontFamily: FONT, fontSize: 15, lineHeight: 22, fontWeight: "600", color: colors.foreground }}>
+                {props.stageLabel}
+              </Text>
             </View>
-          ) : props.enrichment?.status === "failed" ? (
-            <Alert>
-              <AlertTitle>DeepSeek 未生效，已继续本地转写</AlertTitle>
-              <AlertDescription>{props.enrichment.message}</AlertDescription>
-            </Alert>
-          ) : null}
-        </View>
-      </Card>
+            <Text style={{ fontFamily: FONT, fontSize: 44, lineHeight: 50, fontWeight: "600", color: colors.foreground }}>
+              {`${percent()}%`}
+            </Text>
+            <Progress value={props.progress} height={8} accessibilityLabel="转写进度" />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {meta().map((text) => (
+                <Badge tone="neutral" variant="outline" size="sm">
+                  {text}
+                </Badge>
+              ))}
+            </View>
+            {props.enrichment?.status === "applied" ? (
+              <View style={{ gap: 6 }}>
+                <Separator />
+                <Badge tone="success" style={{ alignSelf: "flex-start" }}>
+                  {`DeepSeek · ${props.enrichment.vocabulary?.length || 0} 个术语`}
+                </Badge>
+                {props.enrichment.prompt ? (
+                  <Text style={{ fontFamily: FONT, fontSize: 12.5, lineHeight: 20, color: colors.cardForeground, numberOfLines: 4 }}>
+                    {props.enrichment.prompt}
+                  </Text>
+                ) : null}
+              </View>
+            ) : props.enrichment?.status === "failed" ? (
+              <Alert>
+                <AlertTitle>DeepSeek 未生效</AlertTitle>
+                <AlertDescription>{props.enrichment.message}</AlertDescription>
+              </Alert>
+            ) : null}
+          </Scroll>
+        </Card>
+
+        <Card style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingHorizontal: 18,
+              paddingVertical: 11,
+            }}
+          >
+            <Badge tone="primary">实时转写</Badge>
+            <View style={{ flex: 1 }} />
+            {props.liveText ? (
+              <Button
+                variant={props.autoFollow ? "ghost" : "outline"}
+                size="sm"
+                testID="follow-toggle"
+                onPress={props.onToggleFollow}
+              >
+                {props.autoFollow ? "暂停跟随" : "继续跟随"}
+              </Button>
+            ) : null}
+          </View>
+          <Separator />
+          <Scroll
+            ref={props.onStreamRef}
+            style={{ flex: 1 }}
+            contentStyle={{ paddingHorizontal: 20, paddingVertical: 18 }}
+          >
+            {props.liveText ? (
+              <View selectable>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{ fontFamily: FONT, fontSize: 17, lineHeight: 31, color: colors.cardForeground }}
+                >
+                  {props.liveText}
+                </Text>
+              </View>
+            ) : (
+              <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
+                <Spinner size="md" tint={colors.mutedForeground} />
+                <Text style={{ fontFamily: FONT, fontSize: 15, color: colors.mutedForeground }}>
+                  等待第一段转写…
+                </Text>
+              </View>
+            )}
+          </Scroll>
+        </Card>
+      </View>
     </View>
   );
 }
@@ -841,6 +894,8 @@ export function AppView(props: {
   const episodeInfo = signal<EpisodeInfo | null>(null);
   const fileBadge = signal("FILE");
   const enrichment = signal<EnrichmentInfo | null>(null);
+  const liveText = signal("");
+  const autoFollow = signal(true);
   const actionMessage = signal("");
   const settings = signal<DeepSeekSettings>({ ...EMPTY_SETTINGS });
   const settingsOpen = signal(false);
@@ -851,6 +906,7 @@ export function AppView(props: {
 
   let activeRun: TranscriptionRun | null = null;
   let runToken = 0;
+  let streamScroll: ScrollRef | null = null;
   const historyLoader = props.loadHistory || loadStoredHistory;
 
   const clearRunState = () => {
@@ -870,6 +926,8 @@ export function AppView(props: {
     episodeInfo.set(null);
     fileBadge.set("FILE");
     enrichment.set(null);
+    liveText.set("");
+    autoFollow.set(true);
     actionMessage.set("");
   };
 
@@ -950,6 +1008,15 @@ export function AppView(props: {
     } else if (event.type === "enrichment") {
       const { type: _type, ...info } = event;
       enrichment.set(info);
+    } else if (event.type === "partial") {
+      const paragraph = event.text.trim();
+      if (paragraph) {
+        const previous = liveText();
+        liveText.set(previous ? `${previous}\n\n${paragraph}` : paragraph);
+        if (autoFollow()) {
+          setTimeout(() => streamScroll?.scrollToEnd({ animated: false }), 0);
+        }
+      }
     } else if (event.type === "result") {
       progress.set(100);
       backend.set(event.backend);
@@ -1150,6 +1217,18 @@ export function AppView(props: {
     }
   };
 
+  const toggleFollow = () => {
+    const next = !autoFollow();
+    autoFollow.set(next);
+    if (next) {
+      setTimeout(() => streamScroll?.scrollToEnd({ animated: false }), 0);
+    }
+  };
+
+  const captureStreamScroll = (node: ScrollRef | null) => {
+    streamScroll = node;
+  };
+
   const openOutputFolder = async (filePath: string = outputPath()) => {
     try {
       if (!filePath) throw new Error("没有可打开的输出文件");
@@ -1312,6 +1391,10 @@ export function AppView(props: {
             etaSec={etaSec()}
             busyNotice={busyNotice()}
             enrichment={enrichment()}
+            liveText={liveText()}
+            autoFollow={autoFollow()}
+            onToggleFollow={toggleFollow}
+            onStreamRef={captureStreamScroll}
             onCancel={cancelCurrent}
           />
         ) : phase() === "success" ? (

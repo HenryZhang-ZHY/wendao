@@ -122,6 +122,13 @@ export const fakeService: TranscriptionService = {
       if (name.includes("会议录音")) {
         onEvent({ type: "stage", stage: "decode", label: "正在从文件中提取声音…", percent: 1 });
         timer = setTimeout(() => {
+          onEvent({
+            type: "partial",
+            stage: "transcribe",
+            text: "这是测试转写的第一段。",
+            completed: 1,
+            total: 2,
+          });
           const progress: ProgressEvent = {
             type: "progress",
             stage: "transcribe",
@@ -135,6 +142,25 @@ export const fakeService: TranscriptionService = {
         }, 5);
         timer = setTimeout(() => {
           if (cancelled) return;
+          onEvent({
+            type: "partial",
+            stage: "transcribe",
+            text: "这是测试转写的第二段。",
+            completed: 2,
+            total: 2,
+          });
+          onEvent({
+            type: "progress",
+            stage: "transcribe",
+            completed: 2,
+            total: 2,
+            percent: 98,
+            elapsed_sec: 23.4,
+            eta_sec: 0,
+          });
+        }, 3000);
+        timer = setTimeout(() => {
+          if (cancelled) return;
           resolve({
             text: "这是测试转写的第一段。\n\n这是测试转写的第二段。",
             outputPath,
@@ -145,7 +171,7 @@ export const fakeService: TranscriptionService = {
             backend: "cuda",
             language: "zh",
           });
-        }, 20);
+        }, 3200);
       } else if (name.includes("取消我")) {
         onEvent({
           type: "progress",

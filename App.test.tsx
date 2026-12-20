@@ -36,7 +36,7 @@ test("a repeated launch brings the existing main window back to the front", asyn
 test("dropping a recording shows progress, then only the converted text", async () => {
   const app = await desktopApp();
   await app.dropFiles("id:dropzone", [audio]);
-  await app.waitFor("text:转写完成", { timeout: 3000 });
+  await app.waitFor("text:转写完成", { timeout: 6000 });
 
   expect(app.texts().some((text) => text.includes("会议录音.m4a"))).toBe(true);
   expect(app.texts().some((text) => text.includes("这是测试转写的第一段。"))).toBe(true);
@@ -64,6 +64,34 @@ test("a long recording exposes progress and can be cancelled", async () => {
   await app.press("text:取消");
   await app.waitFor("text:把音频或视频拖到这里", { timeout: 2000 });
   expect(app.texts()).toContain("已取消，本次没有保存文件。");
+});
+
+test("shows each paragraph as soon as it is ready and can pause or resume following", async () => {
+  const app = await desktopApp();
+  await app.dropFiles("id:dropzone", [audio]);
+  await app.waitFor("text:这是测试转写的第一段。", { timeout: 2000 });
+  await app.waitFor("text:实时转写");
+  let texts = app.texts();
+  expect(texts).toContain("这是测试转写的第一段。");
+  expect(texts.includes("这是测试转写的第二段。")).toBe(false);
+  expect(texts.includes("转写完成")).toBe(false);
+  expect(app.shows("id:follow-toggle")).toBe(true);
+
+  await app.press("text:暂停跟随");
+  await app.waitFor("text:继续跟随");
+  await app.press("text:继续跟随");
+  await app.waitFor("text:暂停跟随");
+
+  await app.waitUntil(
+    () => app.texts().some((text) => text.includes("这是测试转写的第二段。")),
+    { timeout: 5000 },
+  );
+  await app.waitFor("text:转写完成", { timeout: 5000 });
+  texts = app.texts();
+  expect(texts.some((text) => text.includes("这是测试转写的第一段。"))).toBe(true);
+  expect(texts.some((text) => text.includes("这是测试转写的第二段。"))).toBe(true);
+  expect(texts.includes("实时转写")).toBe(false);
+  expect(texts.includes("暂停跟随")).toBe(false);
 });
 
 test("an unsupported file is rejected without leaving the drop zone", async () => {

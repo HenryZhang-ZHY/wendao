@@ -223,6 +223,58 @@ def clear_deepseek_settings(path: Path = DEFAULT_SETTINGS_PATH) -> None:
         raise WorkerError("SETTINGS_WRITE_FAILED", "无法清除 DeepSeek 配置。", str(exc)) from exc
 
 
+def transcribe_ranges(
+    session: Any,
+    samples: Any,
+    ranges: Sequence[tuple[int, int]],
+    enrichment: dict[str, Any] | None = None,
+    on_event: Any = None,
+) -> tuple[list[str], list[str]]:
+    """Transcribe chunks in order, announcing each finished paragraph immediately."""
+    notify = on_event or emit
+    texts: list[str] = []
+    languages: list[str] = []
+    total = len(ranges)
+    use_hints = enrichment is not None and enrichment.get("status") == "applied"
+    started = time.monotonic()
+    for index, (start, end) in enumerate(ranges, 1):
+        pcm = samples[start:end].astype(np.float32) / np.float32(32768.0)
+        if use_hints:
+            result = session.run(
+                pcm,
+                vocabulary=enrichment["vocabulary"] or None,
+                prompt=enrichment["prompt"] or None,
+            )
+        else:
+            result = session.run(pcm)
+        text = (result.text or "").strip()
+        if text:
+            texts.append(text)
+            notify(
+                "partial",
+                stage="transcribe",
+                text=text,
+                completed=index,
+                total=total,
+            )
+        if getattr(result, "language", None):
+            languages.append(str(result.language))
+        elapsed = time.monotonic() - started
+        eta = (elapsed / index) * (total - index)
+        percent = 16 + int(82 * index / total)
+        notify(
+            "progress",
+            stage="transcribe",
+            completed=index,
+            total=total,
+            percent=min(98, percent),
+            elapsed_sec=round(elapsed, 1),
+            eta_sec=round(max(0.0, eta), 1),
+            detected_language=languages[-1] if languages else "",
+        )
+    return texts, languages
+
+
 def normalize_transcription_hints(
     vocabulary: Any, prompt: Any, model: str = DEFAULT_DEEPSEEK_MODEL
 ) -> dict[str, Any]:
@@ -1047,39 +1099,8 @@ def run_job(args: argparse.Namespace) -> int:
         model, backend, device = _model_for_backend(transcribe_cpp, model_path, args.backend)
         log(f"Using {backend} ({device.name}) for {model.arch} / {model.variant}")
         try:
-            texts: list[str] = []
-            languages: list[str] = []
-            total = len(ranges)
-            transcription_started = time.monotonic()
             with model.session() as session:
-                for index, (start, end) in enumerate(ranges, 1):
-                    pcm = samples[start:end].astype(np.float32) / np.float32(32768.0)
-                    if enrichment is not None and enrichment["status"] == "applied":
-                        result = session.run(
-                            pcm,
-                            vocabulary=enrichment["vocabulary"] or None,
-                            prompt=enrichment["prompt"] or None,
-                        )
-                    else:
-                        result = session.run(pcm)
-                    text = (result.text or "").strip()
-                    if text:
-                        texts.append(text)
-                    if getattr(result, "language", None):
-                        languages.append(str(result.language))
-                    elapsed = time.monotonic() - transcription_started
-                    eta = (elapsed / index) * (total - index)
-                    percent = 16 + int(82 * index / total)
-                    emit(
-                        "progress",
-                        stage="transcribe",
-                        completed=index,
-                        total=total,
-                        percent=min(98, percent),
-                        elapsed_sec=round(elapsed, 1),
-                        eta_sec=round(max(0.0, eta), 1),
-                        detected_language=languages[-1] if languages else "",
-                    )
+                texts, languages = transcribe_ranges(session, samples, ranges, enrichment)
         except WorkerError:
             raise
         except Exception as exc:

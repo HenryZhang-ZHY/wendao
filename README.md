@@ -10,8 +10,8 @@
 
 预编译版本只发布 **Windows x64**，见 [Releases](https://github.com/HenryZhang-ZHY/wendao/releases/latest)：
 
-- `Wendao-win64-v1.1.0.zip`：完整便携包，约 2 GB，内含模型、运行时与 FFmpeg
-- `Wendao-win64-v1.1.0.zip.sha256`：压缩包的 SHA-256 校验值
+- `Wendao-win64-v1.2.0.zip`：完整便携包，约 2 GB，内含模型、运行时与 FFmpeg
+- `Wendao-win64-v1.2.0.zip.sha256`：压缩包的 SHA-256 校验值
 
 整个目录就是程序，**不要只把 exe 单独拷走**。解压后双击 `Wendao.exe`，不需要安装 Python、Node、LM Studio。不用 DeepSeek 也完全可以转写，不需要配置任何 API Key。
 
@@ -24,12 +24,15 @@
 - **可选的 DeepSeek 术语提示**：配置自己的 API Key 后，根据标题、播客名和简介生成一组专有名词词表与一段背景 prompt，供 Qwen3-ASR 的 `vocabulary` / `prompt` 使用；未配置或已关闭时完全跳过。
 - **节目资料**：结果页同时显示播客名、发布日期、节目简介和音频直链，方便核对来源。
 - **长录音分段**：在较安静的停顿处切分，约 1–2 分钟一段；显示完成段数、预计剩余时间，可随时取消。
+- **边转写边阅读**：每完成一段，worker 立即单独发出 `partial` 事件，界面在正式保存 Markdown 之前就把这一段追加到右侧转写画布。默认自动跟随最新文字，也可以点“暂停跟随”先翻看前文，再点“继续跟随”回到最新段。
 - **Markdown 与非覆盖保存**：本地文件优先保存到源文件同目录；重名自动使用 ` (2)`、` (3)`。源目录不可写或任务来自链接时，保存到应用自己的 `resources\engine\outputs\`，界面始终显示实际路径。
 - **本地转写历史**：每次成功转写自动存一条独立 JSON 记录，包含完整正文、时长、字数和节目资料。关闭再打开应用仍可回看、复制全文或打开所在文件夹。
 - **本机推理**：支持 CUDA、Vulkan 和 CPU 回退，不依赖在线转写 API。
 - **shadcn/ui neutral 界面**：基于 shadcn-nsh 0.24.0，近黑与近白中性色、扁平表面、8 点控件与 14 点卡片；侧栏负责转写、历史与 BYOK 配置。
 
 ![小宇宙链接转写结果：节目简介、音频直链和转写全文](docs/screenshots/podcast-success.png)
+
+![逐段实时转写：进度在左侧，已完成的第一段已显示在右侧](docs/screenshots/streaming.png)
 
 ![本地转写历史](docs/screenshots/history.png)
 
@@ -40,7 +43,7 @@
 ### 转写本地文件
 
 1. 把 `.m4a`、`.mp3`、`.wav`、`.flac`、`.mp4`、`.mov`、`.mkv` 等文件拖到窗口任意位置。
-2. 等待进度走完。视频只取第一条音轨，画面会被忽略。
+2. 等待进度走完。视频只取第一条音轨，画面会被忽略。每段完成后，右侧预览区立刻显示这一段文字；时间较长时可以暂停自动跟随去读前文。
 3. 在结果页阅读、拖选或复制全文。Markdown 文件命名为 `原文件名_转写.md`；已有同名稿时绝不覆盖。
 
 支持的扩展名：`m4a mp3 wav flac ogg oga opus aac wma amr aiff aif m4b mp4 m4v mov mkv webm avi wmv flv mpg mpeg ts mts m2ts 3gp`。只要内置 FFmpeg 能解出音轨即可转写。
@@ -136,13 +139,13 @@ docs/screenshots/       界面截图
 
 ```powershell
 nsh check
-nsh test                                      # 26 项 NSH 界面/工具测试
-python -m unittest discover -s tests -v       # 23 项 worker 测试
+nsh test                                      # 27 项 NSH 界面/工具测试
+python -m unittest discover -s tests -v       # 25 项 worker 测试
 ```
 
-自动化测试覆盖：链接规范化和真实 JSON-LD 解析、失败页面与缺失字段、HTTP 分块下载、历史持久化与非覆盖、Windows 输出路径、权限错误不重试、源目录不可写时转存、链接输入和节目简介展示、历史列表与复制、窗口生命周期；BYOK 部分覆盖 Windows DPAPI 加密保存/读取/清除、保留旧 Key、禁用/未配置时不请求 DeepSeek、Chat Completions 请求格式、词表清洗、失败降级、设置界面与生成结果展示。
+自动化测试覆盖：链接规范化和真实 JSON-LD 解析、失败页面与缺失字段、HTTP 分块下载、逐段 `partial` 事件按顺序先于进度并跳过空段、提示参数应用于每段、实时预览与暂停/继续跟随、历史持久化与非覆盖、Windows 输出路径、权限错误不重试、源目录不可写时转存、链接输入和节目简介展示、历史列表与复制、窗口生命周期；BYOK 部分覆盖 Windows DPAPI 加密保存/读取/清除、保留旧 Key、禁用/未配置时不请求 DeepSeek、Chat Completions 请求格式、词表清洗、失败降级、设置界面与生成结果展示。
 
-此外曾用真实 Windows 渲染后端完成端到端验证：20 秒 M4A 经应用自己的 worker 转写并保存；用户给出的小宇宙 96 分钟单集成功解析出 852 字简介和 89.3 MB 音频，完整下载并以 CUDA 转写 **59/59 段、35,874 字，用时约 216 秒**；新进程可重新读取本地历史，并可打开真实输出文件夹。v1.1.0 的设置对话框在真实 Windows 路径上通过 PowerShell/Python 桥保存过 DPAPI 密文、重新读取并成功清除；DeepSeek 请求/响应协议用本地模拟的 Chat Completions 端点验证，未使用任何人的真实 API Key。
+此外曾用真实 Windows 渲染后端完成端到端验证：20 秒 M4A 经应用自己的 worker 转写并保存，真实 worker 日志确认在 `progress` 与 `result` 之前发出 `partial`，且该段文字与最终 Markdown 完全一致；用户给出的小宇宙 96 分钟单集成功解析出 852 字简介和 89.3 MB 音频，完整下载并以 CUDA 转写 **59/59 段、35,874 字，用时约 216 秒**；新进程可重新读取本地历史，并可打开真实输出文件夹。v1.1.0 的设置对话框在真实 Windows 路径上通过 PowerShell/Python 桥保存过 DPAPI 密文、重新读取并成功清除；DeepSeek 请求/响应协议用本地模拟的 Chat Completions 端点验证，未使用任何人的真实 API Key。
 
 ## 技术栈与许可
 
