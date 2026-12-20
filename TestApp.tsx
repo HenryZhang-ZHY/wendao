@@ -2,7 +2,7 @@ import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppView } from "./src/AppView";
 import { mainWindowOpen, registerDesktopLifecycle } from "./src/lifecycle";
-import { fakeService, loadFakeHistory } from "./src/test_support";
+import { fakeService, fakeSettingsService, loadFakeHistory } from "./src/test_support";
 
 registerDesktopLifecycle();
 
@@ -14,6 +14,6 @@ mount(() => (
     onOpenChange={({ open }) => mainWindowOpen.set(open)}
     defaultSize={{ width: 1040, height: 800 }}
   >
-    <AppView service={fakeService} loadHistory={loadFakeHistory} />
+    <AppView service={fakeService} loadHistory={loadFakeHistory} settingsService={fakeSettingsService} />
   </Window>
 ));

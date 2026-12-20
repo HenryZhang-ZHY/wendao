@@ -8,7 +8,9 @@ param(
     [string]$InputFile = "",
     [string]$OutputFile = "",
     [string]$Url = "",
-    [string]$Backend = "auto"
+    [string]$Backend = "auto",
+    [ValidateSet("transcribe", "settings-read", "settings-save", "settings-clear")]
+    [string]$Action = "transcribe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,7 +22,9 @@ $Worker = Join-Path $Engine "worker.py"
 # Keep Python's working directory on a normal writable app folder, whatever
 # directory the Windows shell gave the GUI process.
 Set-Location -LiteralPath $Engine
-if ($Url) {
+if ($Action -ne "transcribe") {
+    & $Python $Worker "--$Action"
+} elseif ($Url) {
     & $Python $Worker --url $Url --backend $Backend
 } else {
     if (-not $InputFile -or -not $OutputFile) {

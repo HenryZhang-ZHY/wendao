@@ -6,7 +6,7 @@ test("a later launch restores a closed main window instead of staying hidden", a
   await app.wait(30);
   expect(app.window("main").state()).toBeNull();
   await app.reopen();
-  await app.waitFor("text:把录音，变成文字。", { timeout: 2000 });
+  await app.waitFor("text:把音频或视频拖到这里", { timeout: 2000 });
   const state = app.window("main").state();
   expect(state).not.toBeNull();
   expect(state?.visible).toBe(true);

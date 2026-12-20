@@ -1,6 +1,6 @@
 import fs from "fs/promises";
 import { join } from "path";
-import { EpisodeInfo } from "./service";
+import { EnrichmentInfo, EpisodeInfo } from "./service";
 import { findAppResources } from "./runner";
 
 export interface HistoryEntry {
@@ -20,6 +20,7 @@ export interface HistoryEntry {
   backend: string;
   language: string;
   episode?: EpisodeInfo;
+  enrichment?: EnrichmentInfo;
 }
 
 function asText(value: unknown, fallback = ""): string {
@@ -44,6 +45,22 @@ function readEpisode(value: unknown): EpisodeInfo | undefined {
     podcast: asText(raw.podcast),
     datePublished: asText(raw.datePublished),
     timeRequired: asText(raw.timeRequired),
+  };
+}
+
+function readEnrichment(value: unknown): EnrichmentInfo | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  if (raw.status !== "applied" && raw.status !== "failed") return undefined;
+  const vocabulary = Array.isArray(raw.vocabulary)
+    ? raw.vocabulary.filter((term): term is string => typeof term === "string")
+    : undefined;
+  return {
+    status: raw.status,
+    vocabulary,
+    prompt: asText(raw.prompt) || undefined,
+    model: asText(raw.model) || undefined,
+    message: asText(raw.message) || undefined,
   };
 }
 
@@ -72,6 +89,7 @@ export function normalizeHistoryRecord(value: unknown): HistoryEntry | null {
     backend: asText(raw.backend),
     language: asText(raw.language),
     episode: readEpisode(raw.episode),
+    enrichment: readEnrichment(raw.enrichment),
   };
 }
 

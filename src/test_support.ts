@@ -3,11 +3,57 @@ import {
   TranscriptionRun,
   TranscriptionService,
   TranscriptionServiceError,
+  DeepSeekSettings,
+  DeepSeekSettingsService,
+  EnrichmentInfo,
   ProgressEvent,
   MetadataEvent,
   EpisodeInfo,
 } from "./service";
 import { HistoryEntry } from "./history";
+
+let fakeConfigured = false;
+let fakeEnabled = true;
+let fakeModel = "deepseek-flash";
+let fakeKeyHint = "";
+
+function fakeSettings(): DeepSeekSettings {
+  return {
+    configured: fakeConfigured,
+    enabled: fakeEnabled,
+    model: fakeModel,
+    keyHint: fakeKeyHint,
+  };
+}
+
+/** In-memory BYOK settings for UI tests. The key itself never returns to the UI. */
+export const fakeSettingsService: DeepSeekSettingsService = {
+  async read() {
+    return fakeSettings();
+  },
+  async save(update) {
+    if (update.apiKey && update.apiKey.trim()) {
+      fakeConfigured = true;
+      fakeKeyHint = "••••" + update.apiKey.trim().slice(-4);
+    }
+    if (update.model) fakeModel = update.model;
+    if (typeof update.enabled === "boolean") fakeEnabled = update.enabled;
+    return fakeSettings();
+  },
+  async clear() {
+    fakeConfigured = false;
+    fakeKeyHint = "";
+    fakeEnabled = true;
+    return fakeSettings();
+  },
+};
+
+const fakeHints: EnrichmentInfo = {
+  status: "applied",
+  vocabulary: ["于冬琪", "小马宋", "拼多多", "黄峥", "段永平", "伯克希尔·哈撒韦", "浮存金", "席勒市盈率"],
+  prompt: "本期讨论拼多多的组织管理与商业策略，涉及黄峥、段永平等企业家的管理理念。",
+  model: "deepseek-flash",
+};
 
 const fakeEpisode: EpisodeInfo = {
   title: "在拼多多工作：身体在地狱，灵魂在天堂",
@@ -36,6 +82,7 @@ const fakePodcastHistory: HistoryEntry = {
   backend: "cuda",
   language: "zh",
   episode: fakeEpisode,
+  enrichment: fakeHints,
 };
 
 const fakeFileHistory: HistoryEntry = {
@@ -141,9 +188,11 @@ export const fakeService: TranscriptionService = {
       rejectRun = reject;
       onEvent({ type: "stage", stage: "resolve", label: "正在解析小宇宙节目页面…", percent: 1 });
       const episode: MetadataEvent = { type: "metadata", ...fakeEpisode, sourceUrl: url };
+      const useDeepSeek = fakeConfigured && fakeEnabled;
       timer = setTimeout(() => {
         if (cancelled) return;
         onEvent(episode);
+        if (useDeepSeek) onEvent({ type: "enrichment", ...fakeHints });
         onEvent({ type: "download", received_bytes: 50, total_bytes: 100, percent: 6 });
         onEvent({
           type: "progress",
@@ -171,6 +220,7 @@ export const fakeService: TranscriptionService = {
           historyId: "fake-podcast-history",
           title: episode.title,
           sourceType: "url",
+          enrichment: useDeepSeek ? fakeHints : null,
         });
       }, 20);
     });

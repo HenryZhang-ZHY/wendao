@@ -266,5 +266,102 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue(keep.exists())
 
 
+class DeepSeekTests(unittest.TestCase):
+    def test_settings_encrypt_the_api_key_at_rest_and_can_be_cleared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            secret = "sk-test-byok-12345678"
+            saved = worker.save_deepseek_settings(
+                path, {"apiKey": secret, "model": "deepseek-flash", "enabled": True}
+            )
+            self.assertTrue(saved["configured"])
+            self.assertTrue(saved["enabled"])
+            self.assertEqual(saved["model"], "deepseek-flash")
+            self.assertNotIn(secret, path.read_text(encoding="utf-8"))
+            self.assertNotIn("apiKey", saved)
+            loaded = worker.load_deepseek_settings(path)
+            self.assertEqual(loaded["apiKey"], secret)
+            worker.clear_deepseek_settings(path)
+            self.assertFalse(path.exists())
+            self.assertFalse(worker.load_deepseek_settings(path)["configured"])
+
+    def test_saving_without_a_new_key_keeps_the_previous_secret(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            worker.save_deepseek_settings(path, {"apiKey": "sk-keep-me-1111", "enabled": True})
+            saved = worker.save_deepseek_settings(path, {"apiKey": "", "model": "deepseek-v4-pro", "enabled": False})
+            loaded = worker.load_deepseek_settings(path)
+            self.assertEqual(loaded["apiKey"], "sk-keep-me-1111")
+            self.assertEqual(saved["model"], "deepseek-v4-pro")
+            self.assertFalse(saved["enabled"])
+
+    def test_generates_clean_vocabulary_and_prompt_through_chat_completions(self):
+        seen = {}
+        content = json.dumps(
+            {
+                "vocabulary": [" 于冬琪 ", "拼多多", "于冬琪", "", "x" * 90],
+                "prompt": "  本期讨论拼多多与商业管理。\n背景仅供参考。 ",
+            },
+            ensure_ascii=False,
+        )
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen["path"] = self.path
+                seen["authorization"] = self.headers.get("Authorization")
+                length = int(self.headers.get("Content-Length", "0"))
+                seen["body"] = json.loads(self.rfile.read(length).decode("utf-8"))
+                response = json.dumps(
+                    {
+                        "choices": [
+                            {"finish_reason": "stop", "message": {"role": "assistant", "content": content}}
+                        ]
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(response)))
+                self.end_headers()
+                self.wfile.write(response)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            episode = worker.parse_xiaoyuzhou_html(
+                (Path(__file__).parent / "fixtures" / "xiaoyuzhou_episode.html").read_text(encoding="utf-8")
+            )
+            hints = worker.generate_transcription_hints(
+                episode,
+                "sk-test-secret",
+                model="deepseek-flash",
+                api_base=f"http://127.0.0.1:{server.server_port}",
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(seen["path"], "/chat/completions")
+        self.assertEqual(seen["authorization"], "Bearer sk-test-secret")
+        self.assertEqual(seen["body"]["model"], "deepseek-flash")
+        self.assertEqual(seen["body"]["response_format"], {"type": "json_object"})
+        self.assertEqual(seen["body"]["thinking"], {"type": "disabled"})
+        self.assertIn("在拼多多工作", seen["body"]["messages"][1]["content"])
+        self.assertIn("于冬琪", seen["body"]["messages"][1]["content"])
+        self.assertEqual(hints["vocabulary"], ["于冬琪", "拼多多"])
+        self.assertEqual(hints["prompt"], "本期讨论拼多多与商业管理。 背景仅供参考。")
+        self.assertEqual(hints["model"], "deepseek-flash")
+
+    def test_missing_or_disabled_byok_skips_deepseek_without_a_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            episode = {"title": "t", "podcast": "p", "description": "d"}
+            self.assertIsNone(worker.prepare_transcription_hints(episode, settings_path=path))
+            worker.save_deepseek_settings(path, {"apiKey": "sk-never-sent", "enabled": False})
+            self.assertIsNone(worker.prepare_transcription_hints(episode, settings_path=path))
+
+
 if __name__ == "__main__":
     unittest.main()

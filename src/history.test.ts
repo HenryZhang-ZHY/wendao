@@ -31,12 +31,20 @@ test("normalizes a valid history record including podcast episode details", () =
       datePublished: "2024-03-30T12:20:47.363Z",
       timeRequired: "PT96M",
     },
+    enrichment: {
+      status: "applied",
+      vocabulary: ["于冬琪", "拼多多"],
+      prompt: "本期讨论拼多多。",
+      model: "deepseek-flash",
+    },
   });
   expect(normalized).not.toBeNull();
   expect(normalized?.title).toBe("在拼多多工作：身体在地狱，灵魂在天堂");
   expect(normalized?.text).toBe("转写正文。");
   expect(normalized?.episode?.podcast).toBe("小马宋商业观察");
   expect(normalized?.episode?.audioUrl).toBe("https://media.xyzcdn.net/test.m4a");
+  expect(normalized?.enrichment?.vocabulary).toEqual(["于冬琪", "拼多多"]);
+  expect(normalized?.enrichment?.prompt).toBe("本期讨论拼多多。");
 });
 
 test("skips malformed records and sorts newest first", () => {

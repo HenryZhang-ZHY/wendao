@@ -3,6 +3,9 @@ import { dirname, join } from "path";
 import process, { type ChildProcess, type ExitResult } from "process";
 import { fileURLToPath } from "url";
 import {
+  DeepSeekSettings,
+  DeepSeekSettingsService,
+  DeepSeekSettingsUpdate,
   ErrorEvent,
   ResultEvent,
   TranscriptionEvent,
@@ -31,12 +34,18 @@ export function resourceCandidates(startDirectory: string): string[] {
   return candidates;
 }
 
+export function modulePathFromUrl(moduleUrl: string): string {
+  return /^[A-Za-z]:[\\/]/.test(moduleUrl) || moduleUrl.startsWith("\\\\")
+    ? moduleUrl
+    : fileURLToPath(moduleUrl);
+}
+
 export async function findAppResources(): Promise<{
   root: string;
   entrypoint: string;
   workingDirectory: string;
 }> {
-  const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+  const moduleDirectory = dirname(modulePathFromUrl(String(import.meta.url)));
   for (const root of resourceCandidates(moduleDirectory)) {
     try {
       if (
@@ -211,6 +220,7 @@ function startWorker(request: WorkerRequest, onEvent: (event: TranscriptionEvent
                     historyId: success!.historyId,
                     title: success!.title,
                     sourceType: success!.sourceType,
+                    enrichment: success!.enrichment,
                   });
                 },
                 (error) => {
@@ -261,4 +271,96 @@ export const realService: TranscriptionService = {
   startUrl(url, onEvent): TranscriptionRun {
     return startWorker({ kind: "url", url }, onEvent);
   },
+};
+
+export type SettingsAction = "settings-read" | "settings-save" | "settings-clear";
+
+export function settingsLaunch(
+  entrypoint: string,
+  action: SettingsAction,
+  workingDirectory: string = dirname(entrypoint),
+): { command: string; args: string[]; cwd: string } {
+  return {
+    command: "powershell.exe",
+    args: [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      entrypoint,
+      "-Action",
+      action,
+    ],
+    cwd: workingDirectory,
+  };
+}
+
+function runSettingsCommand(
+  action: SettingsAction,
+  update?: DeepSeekSettingsUpdate,
+): Promise<DeepSeekSettings> {
+  return new Promise<DeepSeekSettings>((resolve, reject) => {
+    void (async () => {
+      let child: ChildProcess | null = null;
+      try {
+        const { entrypoint, workingDirectory } = await findAppResources();
+        const launch = settingsLaunch(entrypoint, action, workingDirectory);
+        child = process.spawn(launch.command, launch.args, {
+          lines: true,
+          cwd: launch.cwd,
+          ...(update ? { stdin: "pipe" as const } : {}),
+        });
+        let settings: DeepSeekSettings | null = null;
+        let error: ErrorEvent | null = null;
+        child.on("stdout", (line) => {
+          if (!line.startsWith(EVENT_PREFIX)) return;
+          try {
+            const event = JSON.parse(line.slice(EVENT_PREFIX.length)) as
+              | ({ type: "settings" } & DeepSeekSettings)
+              | ErrorEvent;
+            if (event.type === "settings") {
+              const { type: _type, ...value } = event;
+              settings = value;
+            } else if (event.type === "error") {
+              error = event;
+            }
+          } catch (parseError) {
+            console.error("无法解析设置响应：" + String(parseError));
+          }
+        });
+        child.on("exit", (exit) => {
+          if (exit.code === 0 && settings) {
+            resolve(settings);
+          } else {
+            const failure = error as ErrorEvent | null;
+            reject(
+              new TranscriptionServiceError(
+                failure?.code || "SETTINGS_FAILED",
+                failure?.message || exit.error || "无法读取或保存 DeepSeek 设置。",
+              ),
+            );
+          }
+        });
+        if (update) {
+          child.write(JSON.stringify(update));
+          child.end();
+        }
+      } catch (error) {
+        reject(
+          new TranscriptionServiceError(
+            "SETTINGS_FAILED",
+            "无法读取或保存 DeepSeek 设置：" + (error instanceof Error ? error.message : String(error)),
+          ),
+        );
+      }
+    })();
+  });
+}
+
+export const realSettingsService: DeepSeekSettingsService = {
+  read: () => runSettingsCommand("settings-read"),
+  save: (update) => runSettingsCommand("settings-save", update),
+  clear: () => runSettingsCommand("settings-clear"),
 };

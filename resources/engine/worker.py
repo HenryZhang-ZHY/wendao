@@ -9,7 +9,9 @@ stderr and never become part of the output file.
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
+from ctypes import wintypes
 import glob
 from html.parser import HTMLParser
 import json
@@ -46,6 +48,10 @@ CHUNK_SEARCH_SEC = 12.0
 MIN_TAIL_SEC = 20.0
 HISTORY_SCHEMA_VERSION = 1
 MAX_EPISODE_HTML_BYTES = 5 * 1024 * 1024
+DEFAULT_SETTINGS_PATH = ENGINE_DIR / "settings.json"
+DEFAULT_DEEPSEEK_API_BASE = "https://api.deepseek.com"
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+MAX_DEEPSEEK_RESPONSE_BYTES = 2 * 1024 * 1024
 
 _DLL_DIRECTORIES: list[Any] = []
 _CUDA_LIBRARIES: list[Any] = []
@@ -59,6 +65,310 @@ class WorkerError(Exception):
         self.code = code
         self.message = message
         self.detail = detail
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _protect_secret(value: str) -> str:
+    """Encrypt a secret for this Windows user with DPAPI (never plain text)."""
+    if os.name != "nt":
+        raise OSError("Windows DPAPI is required for BYOK storage")
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    raw = value.encode("utf-8")
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    source = _DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    target = _DataBlob()
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DataBlob), wintypes.LPCWSTR, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
+    ]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    if not crypt32.CryptProtectData(
+        ctypes.byref(source), "Wendao DeepSeek API key", None, None, None, 1, ctypes.byref(target)
+    ):
+        raise OSError(ctypes.get_last_error(), "CryptProtectData failed")
+    try:
+        encrypted = ctypes.string_at(target.pbData, target.cbData)
+        return base64.b64encode(encrypted).decode("ascii")
+    finally:
+        kernel32.LocalFree(ctypes.cast(target.pbData, ctypes.c_void_p))
+
+
+def _unprotect_secret(value: str) -> str:
+    if os.name != "nt":
+        raise OSError("Windows DPAPI is required for BYOK storage")
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    raw = base64.b64decode(value.encode("ascii"), validate=True)
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    source = _DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    target = _DataBlob()
+    description = wintypes.LPWSTR()
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DataBlob), ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DataBlob),
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(source), ctypes.byref(description), None, None, None, 1, ctypes.byref(target)
+    ):
+        raise OSError(ctypes.get_last_error(), "CryptUnprotectData failed")
+    try:
+        return ctypes.string_at(target.pbData, target.cbData).decode("utf-8")
+    finally:
+        kernel32.LocalFree(ctypes.cast(target.pbData, ctypes.c_void_p))
+        if description:
+            kernel32.LocalFree(ctypes.cast(description, ctypes.c_void_p))
+
+
+def _clean_model(model: Any) -> str:
+    value = str(model or DEFAULT_DEEPSEEK_MODEL).strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", value):
+        return DEFAULT_DEEPSEEK_MODEL
+    return value
+
+
+def load_deepseek_settings(path: Path = DEFAULT_SETTINGS_PATH) -> dict[str, Any]:
+    """Read local BYOK settings (never log or emit apiKey)."""
+    result: dict[str, Any] = {
+        "configured": False,
+        "enabled": True,
+        "model": DEFAULT_DEEPSEEK_MODEL,
+        "apiKey": "",
+        "keyHint": "",
+        "error": "",
+    }
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError) as exc:
+        result["error"] = "读取 DeepSeek 配置失败，请重新保存。"
+        log(f"Could not read DeepSeek settings: {exc}")
+        return result
+    if not isinstance(raw, dict):
+        result["error"] = "DeepSeek 配置格式无效，请重新保存。"
+        return result
+    result["enabled"] = bool(raw.get("enabled", True))
+    result["model"] = _clean_model(raw.get("model"))
+    protected = str(raw.get("apiKeyProtected") or "")
+    if protected:
+        try:
+            result["apiKey"] = _unprotect_secret(protected)
+            result["configured"] = bool(result["apiKey"])
+            if result["apiKey"]:
+                result["keyHint"] = "••••" + result["apiKey"][-4:]
+        except (OSError, ValueError, ctypes.ArgumentError) as exc:
+            log(f"Could not decrypt the saved DeepSeek key: {exc}")
+            result["error"] = "已保存的 API Key 无法解密，请重新输入并保存。"
+    return result
+
+
+def public_deepseek_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "configured": bool(settings.get("configured")),
+        "enabled": bool(settings.get("enabled", True)),
+        "model": settings.get("model") or DEFAULT_DEEPSEEK_MODEL,
+        "keyHint": settings.get("keyHint") or "",
+        "error": settings.get("error") or "",
+    }
+
+
+def save_deepseek_settings(path: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    previous = load_deepseek_settings(path)
+    api_key = str(payload.get("apiKey") or "").strip()
+    if not api_key:
+        api_key = previous.get("apiKey") or ""
+    if len(api_key) > 512 or any(ord(ch) < 32 for ch in api_key):
+        raise WorkerError("SETTINGS_INVALID", "API Key 格式不正确，请重新粘贴。")
+    model = _clean_model(payload.get("model"))
+    enabled = bool(payload.get("enabled", True))
+    record = {
+        "schemaVersion": 1,
+        "enabled": enabled,
+        "model": model,
+        "apiKeyProtected": _protect_secret(api_key) if api_key else "",
+        "updatedAt": int(time.time() * 1000),
+    }
+    target = Path(path).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        with open(temp, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(record, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target)
+    except OSError as exc:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise WorkerError("SETTINGS_WRITE_FAILED", "无法保存 DeepSeek 配置。", str(exc)) from exc
+    return public_deepseek_settings(load_deepseek_settings(target))
+
+
+def clear_deepseek_settings(path: Path = DEFAULT_SETTINGS_PATH) -> None:
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        raise WorkerError("SETTINGS_WRITE_FAILED", "无法清除 DeepSeek 配置。", str(exc)) from exc
+
+
+def normalize_transcription_hints(
+    vocabulary: Any, prompt: Any, model: str = DEFAULT_DEEPSEEK_MODEL
+) -> dict[str, Any]:
+    terms: list[str] = []
+    seen: set[str] = set()
+    if isinstance(vocabulary, list):
+        for item in vocabulary:
+            if not isinstance(item, str):
+                continue
+            term = " ".join(item.strip().split()).strip(" ,，。.;；")
+            if not term or len(term) > 60 or term in seen:
+                continue
+            seen.add(term)
+            terms.append(term)
+            if len(terms) >= 40:
+                break
+    context = " ".join(str(prompt or "").split())[:1000]
+    return {"vocabulary": terms, "prompt": context, "model": _clean_model(model)}
+
+
+def generate_transcription_hints(
+    episode: dict[str, Any],
+    api_key: str,
+    model: str = DEFAULT_DEEPSEEK_MODEL,
+    api_base: str = DEFAULT_DEEPSEEK_API_BASE,
+    timeout: int = 60,
+) -> dict[str, Any]:
+    """Ask DeepSeek for a small vocabulary list and context, as strict JSON."""
+    model = _clean_model(model)
+    system = (
+        "你是播客语音识别（ASR）的术语准备助手。根据节目名称、播客名和简介，提取音频中可能说到的专有名词，"
+        "用于改善同音字识别。只返回一个 JSON 对象，结构为 "
+        '{"vocabulary":["词1","词2"],"prompt":"简短背景"}。'
+        "vocabulary 列出 8 到 30 个最值得纠正的专有名词：人名、公司、品牌、产品、书名、指标、技术或行业术语；"
+        "保留原语言拼写和大小写，按重要性排序，去重，不要时间码、普通词、整句、广告口播或无关猜测。"
+        "prompt 只用一到两句中文提供节目主题、领域和关键人物等背景，供 ASR 理解上下文；"
+        "不要要求模型总结、回答或复述提示词，不添加简介没有支持的事实，不超过 160 字。"
+        "不要输出 JSON 以外的内容。"
+    )
+    brief = {
+        "title": episode.get("title", ""),
+        "podcast": episode.get("podcast", ""),
+        "show_notes": str(episode.get("description", ""))[:6000],
+    }
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": json.dumps(brief, ensure_ascii=False)},
+        ],
+        "response_format": {"type": "json_object"},
+        "thinking": {"type": "disabled"},
+        "temperature": 0.2,
+        "max_tokens": 800,
+        "stream": False,
+    }
+    request = urllib.request.Request(
+        api_base.rstrip("/") + "/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "Wendao/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_DEEPSEEK_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            message = f"DeepSeek API Key 无效或无权限（HTTP {exc.code}），已跳过智能提示。"
+        elif exc.code == 402:
+            message = "DeepSeek 账户余额不足（HTTP 402），已跳过智能提示。"
+        elif exc.code == 429:
+            message = "DeepSeek 请求过于频繁（HTTP 429），已跳过智能提示。"
+        else:
+            message = f"DeepSeek 请求失败（HTTP {exc.code}），已跳过智能提示。"
+        raise WorkerError("DEEPSEEK_FAILED", message, f"HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise WorkerError("DEEPSEEK_FAILED", "无法连接 DeepSeek，已跳过智能提示。", str(exc)) from exc
+    if len(raw) > MAX_DEEPSEEK_RESPONSE_BYTES:
+        raise WorkerError("DEEPSEEK_INVALID_RESPONSE", "DeepSeek 返回内容异常，已跳过智能提示。")
+    try:
+        envelope = json.loads(raw.decode("utf-8"))
+        choice = envelope["choices"][0]
+        content = choice["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty content")
+        text = content.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
+        result = json.loads(text)
+        hints = normalize_transcription_hints(result.get("vocabulary"), result.get("prompt"), model)
+        if not hints["vocabulary"] and not hints["prompt"]:
+            raise ValueError("no hints")
+        return hints
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise WorkerError("DEEPSEEK_INVALID_RESPONSE", "DeepSeek 返回内容无法解析，已跳过智能提示。", str(exc)) from exc
+
+
+def prepare_transcription_hints(
+    episode: dict[str, Any],
+    settings_path: Path = DEFAULT_SETTINGS_PATH,
+    api_base: str = DEFAULT_DEEPSEEK_API_BASE,
+) -> dict[str, Any] | None:
+    """Return an applied/failed enrichment record, or None when BYOK is not in use."""
+    settings = load_deepseek_settings(settings_path)
+    if not settings["configured"] or not settings["enabled"]:
+        return None
+    try:
+        hints = generate_transcription_hints(
+            episode, settings["apiKey"], settings["model"], api_base=api_base
+        )
+        return {"status": "applied", **hints}
+    except WorkerError as exc:
+        log(f"DeepSeek enrichment skipped: {exc.code}: {exc.message} {exc.detail}")
+        return {"status": "failed", "message": exc.message, "model": settings["model"]}
+
+
+def run_settings_command(action: str) -> int:
+    """Settings actions read/write the worker-owned config; the key never returns to the GUI."""
+    try:
+        if action == "--settings-read":
+            emit("settings", **public_deepseek_settings(load_deepseek_settings()))
+            return 0
+        if action == "--settings-clear":
+            clear_deepseek_settings()
+            emit("settings", **public_deepseek_settings(load_deepseek_settings()))
+            return 0
+        if action == "--settings-save":
+            bounded = sys.stdin.buffer.read(64 * 1024).decode("utf-8")
+            payload = json.loads(bounded)
+            if not isinstance(payload, dict):
+                raise WorkerError("SETTINGS_INVALID", "DeepSeek 配置格式不正确。")
+            emit("settings", **save_deepseek_settings(DEFAULT_SETTINGS_PATH, payload))
+            return 0
+        raise WorkerError("SETTINGS_INVALID", "未知的设置操作。")
+    except WorkerError as exc:
+        emit("error", code=exc.code, message=exc.message)
+        return 1
+    except (ValueError, OSError) as exc:
+        log(f"Settings operation failed: {exc}")
+        emit("error", code="SETTINGS_FAILED", message="无法读取设置的输入。")
+        return 1
 
 
 def _configure_streams() -> None:
@@ -641,6 +951,7 @@ def run_job(args: argparse.Namespace) -> int:
     ffmpeg_path = Path(args.ffmpeg).resolve()
     started = time.monotonic()
     episode: dict[str, str] | None = None
+    enrichment: dict[str, Any] | None = None
 
     if url_mode:
         try:
@@ -662,15 +973,30 @@ def run_job(args: argparse.Namespace) -> int:
             episode = fetch_episode_info(url_source)
             log(f"Xiaoyuzhou episode: {episode['title']} / {episode['podcast']} / {episode['audioUrl']}")
             emit("metadata", **episode)
+            enrichment = prepare_transcription_hints(episode)
+            if enrichment is not None:
+                applied = enrichment["status"] == "applied"
+                emit(
+                    "stage",
+                    stage="enrich" if applied else "enrich_failed",
+                    label=(
+                        "DeepSeek 已生成术语与背景提示"
+                        if applied
+                        else "DeepSeek 未生效，继续本地转写…"
+                    ),
+                    percent=3,
+                )
+                emit("enrichment", **enrichment)
             suffix = Path(urllib.parse.urlsplit(episode["audioUrl"]).path).suffix.lower()
             if not re.fullmatch(r"\.[a-z0-9]{1,8}", suffix):
                 suffix = ".m4a"
             input_path = temporary_dir / f"podcast_audio{suffix}"
+            download_base = 4 if enrichment is not None else 2
             emit(
                 "stage",
                 stage="download",
                 label="正在下载节目音频…",
-                percent=2,
+                percent=download_base,
                 audio_url=episode["audioUrl"],
             )
             last_download_percent = -1
@@ -678,9 +1004,9 @@ def run_job(args: argparse.Namespace) -> int:
             def report_download(received: int, total: int | None) -> None:
                 nonlocal last_download_percent
                 if total and total > 0:
-                    percent = min(10, 2 + int(8 * received / total))
+                    percent = min(10, download_base + int((10 - download_base) * received / total))
                 else:
-                    percent = 2
+                    percent = download_base
                 if percent != last_download_percent:
                     last_download_percent = percent
                     emit(
@@ -728,7 +1054,14 @@ def run_job(args: argparse.Namespace) -> int:
             with model.session() as session:
                 for index, (start, end) in enumerate(ranges, 1):
                     pcm = samples[start:end].astype(np.float32) / np.float32(32768.0)
-                    result = session.run(pcm)
+                    if enrichment is not None and enrichment["status"] == "applied":
+                        result = session.run(
+                            pcm,
+                            vocabulary=enrichment["vocabulary"] or None,
+                            prompt=enrichment["prompt"] or None,
+                        )
+                    else:
+                        result = session.run(pcm)
                     text = (result.text or "").strip()
                     if text:
                         texts.append(text)
@@ -791,6 +1124,8 @@ def run_job(args: argparse.Namespace) -> int:
         }
         if episode is not None:
             history_fields["episode"] = episode
+        if enrichment is not None:
+            history_fields["enrichment"] = enrichment
         try:
             history_id = save_history_entry(history_dir, history_fields)
         except Exception as history_exc:
@@ -808,6 +1143,7 @@ def run_job(args: argparse.Namespace) -> int:
             historyId=history_id,
             title=title,
             sourceType="url" if episode is not None else "file",
+            enrichment=enrichment,
             percent=100,
         )
     return 0
@@ -829,6 +1165,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     _configure_streams()
+    early = list(sys.argv[1:] if argv is None else argv)
+    if early and early[0] in ("--settings-read", "--settings-save", "--settings-clear"):
+        return run_settings_command(early[0])
     cleanup_stale_workdirs()
     args = build_parser().parse_args(argv)
     try:

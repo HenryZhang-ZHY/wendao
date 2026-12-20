@@ -2,7 +2,7 @@ import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { AppView } from "./src/AppView";
 import { mainWindowOpen, registerDesktopLifecycle } from "./src/lifecycle";
-import { realService } from "./src/runner";
+import { realService, realSettingsService } from "./src/runner";
 
 registerDesktopLifecycle();
 
@@ -15,6 +15,6 @@ mount(() => (
     defaultSize={{ width: 1040, height: 800 }}
     minSize={{ width: 760, height: 620 }}
   >
-    <AppView service={realService} />
+    <AppView service={realService} settingsService={realSettingsService} />
   </Window>
 ));

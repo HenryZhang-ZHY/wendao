@@ -39,6 +39,18 @@ export interface DownloadEvent {
   percent: number;
 }
 
+export interface EnrichmentInfo {
+  status: "applied" | "failed";
+  vocabulary?: string[];
+  prompt?: string;
+  model?: string;
+  message?: string;
+}
+
+export interface EnrichmentEvent extends EnrichmentInfo {
+  type: "enrichment";
+}
+
 export interface ResultEvent {
   type: "result";
   output: string;
@@ -52,6 +64,7 @@ export interface ResultEvent {
   historyId?: string;
   title?: string;
   sourceType?: "file" | "url";
+  enrichment?: EnrichmentInfo | null;
 }
 
 export interface ErrorEvent {
@@ -65,6 +78,7 @@ export type TranscriptionEvent =
   | ProgressEvent
   | MetadataEvent
   | DownloadEvent
+  | EnrichmentEvent
   | ResultEvent
   | ErrorEvent;
 
@@ -80,6 +94,7 @@ export interface TranscriptionResult {
   historyId?: string;
   title?: string;
   sourceType?: "file" | "url";
+  enrichment?: EnrichmentInfo | null;
 }
 
 export interface TranscriptionRun {
@@ -94,6 +109,27 @@ export interface TranscriptionService {
     onEvent: (event: TranscriptionEvent) => void,
   ): TranscriptionRun;
   startUrl(url: string, onEvent: (event: TranscriptionEvent) => void): TranscriptionRun;
+}
+
+export interface DeepSeekSettings {
+  configured: boolean;
+  enabled: boolean;
+  model: string;
+  keyHint: string;
+  error?: string;
+}
+
+export interface DeepSeekSettingsUpdate {
+  apiKey?: string;
+  model?: string;
+  enabled?: boolean;
+}
+
+/** Settings stay in the local Python worker; API keys never return to the UI. */
+export interface DeepSeekSettingsService {
+  read(): Promise<DeepSeekSettings>;
+  save(update: DeepSeekSettingsUpdate): Promise<DeepSeekSettings>;
+  clear(): Promise<DeepSeekSettings>;
 }
 
 export class TranscriptionServiceError extends Error {

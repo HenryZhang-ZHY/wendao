@@ -89,6 +89,12 @@ foreach ($Kind in @("outputs", "history")) {
         Remove-Item -LiteralPath $StageData -Recurse -Force
     }
 }
+foreach ($PrivateFile in @("settings.json", "settings.json.tmp")) {
+    $PrivatePath = Join-Path $StageEngine $PrivateFile
+    if (Test-Path -LiteralPath $PrivatePath) {
+        Remove-Item -LiteralPath $PrivatePath -Force
+    }
+}
 if ($IncludeLocalHistory) {
     # Version folders are immutable release folders, so carry local outputs and
     # self-contained history forward from earlier versions already unpacked here.

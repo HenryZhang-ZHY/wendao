@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { resourceCandidates, workerLaunch } from "./runner";
+import { modulePathFromUrl, resourceCandidates, settingsLaunch, workerLaunch } from "./runner";
 
 test("starts the bridge from an app-owned cwd instead of the default app-data directory", () => {
   const entry = "D:\\portable\\Wendao\\resources\\engine\\run_worker.ps1";
@@ -35,4 +35,19 @@ test("launches a Xiaoyuzhou URL job with --url and no local output argument", ()
   expect(launch.args).toContain(url);
   expect(launch.args).not.toContain("-InputFile");
   expect(launch.args).not.toContain("-OutputFile");
+});
+
+test("accepts both file URLs and raw Windows paths for the module location", () => {
+  expect(modulePathFromUrl("d:/project/src/runner.ts")).toBe("d:/project/src/runner.ts");
+  expect(modulePathFromUrl("file:///D:/project/src/runner.ts")).toContain("project");
+});
+
+test("settings actions use the same bridge without starting a transcription", () => {
+  const entry = "D:\\portable\\Wendao\\resources\\engine\\run_worker.ps1";
+  const launch = settingsLaunch(entry, "settings-read", "D:\\portable\\Wendao\\nsh");
+  expect(launch.command).toBe("powershell.exe");
+  expect(launch.args).toContain("-Action");
+  expect(launch.args).toContain("settings-read");
+  expect(launch.args).not.toContain("-InputFile");
+  expect(launch.args).not.toContain("-Url");
 });
